@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#ffffff">
+  <title>Sticker Board</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icon.png">
+  <link rel="apple-touch-icon" href="icon.png">
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body, html {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background-color: #f4f4f9;
+      background-image: radial-gradient(#d1d1e0 1.5px, transparent 1.5px);
+      background-size: 24px 24px;
+      font-family: sans-serif;
+    }
+    #canvas { position: relative; width: 100%; height: 100%; touch-action: none; }
+    .sticker {
+      position: absolute; cursor: grab; touch-action: none;
+      display: flex; align-items: center; justify-content: center;
+      filter: drop-shadow(0 4px 6px rgba(0,0,0,0.15));
+      transform-origin: center center;
+    }
+    .sticker.selected {
+      outline: 2px dashed #1982C4;
+      outline-offset: 6px;
+      border-radius: 12px;
+    }
+    .emoji-sticker {
+      font-size: 64px;
+      line-height: 1;
+      text-shadow: 0 2px 0 #fff, -2px 0 0 #fff, 0 -2px 0 #fff, 2px 0 0 #fff;
+    }
+
+    /* Steuerungs-Leiste für ausgewählten Sticker */
+    #edit-bar {
+      position: fixed; top: 45px; left: 50%; transform: translateX(-50%);
+      background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px);
+      padding: 8px 14px; border-radius: 20px;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.12);
+      display: none; gap: 10px; align-items: center; z-index: 1001;
+      font-size: 13px; color: #333;
+    }
+    #edit-bar input[type="range"] { width: 70px; }
+    .btn-small {
+      border: none; background: #ffe5e5; color: #d93025;
+      border-radius: 50%; width: 28px; height: 28px; cursor: pointer;
+      font-weight: bold;
+    }
+
+    /* Toolbar unten */
+    #toolbar {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(10px);
+      padding: 10px 14px; border-radius: 30px;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.12);
+      display: flex; gap: 8px; align-items: center; z-index: 1000;
+      max-width: 95vw; overflow-x: auto;
+    }
+    .btn {
+      min-width: 42px; height: 42px; border: none; border-radius: 50%;
+      background: #f0f0f5; font-size: 19px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: background 0.2s;
+    }
+    .btn:active { background: #e0e0eb; }
+    .btn-emoji { background: #e6f2ff; font-size: 18px; }
+    .btn-clear { background: #ffe5e5; color: #d93025; font-size: 16px; }
+    
+    #hint {
+      position: fixed; top: 12px; width: 100%; text-align: center;
+      font-size: 12px; color: #888; pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="hint">Ziehen • Zwei Finger für Größe & Drehung • Tippen zum Bearbeiten</div>
+  
+  <div id="edit-bar">
+    <span>🔍</span><input type="range" id="scale-slider" min="0.4" max="3.0" step="0.05">
+    <span>🔄</span><input type="range" id="rotate-slider" min="-180" max="180" step="1">
+    <button class="btn-small" onclick="deleteSelected()" title="Löschen">✕</button>
+  </div>
+
+  <div id="canvas"></div>
+
+  <div id="toolbar">
+    <button class="btn" onclick="addSticker('circle')" title="Kreis">🔴</button>
+    <button class="btn" onclick="addSticker('square')" title="Quadrat">🟦</button>
+    <button class="btn" onclick="addSticker('star')" title="Stern">⭐</button>
+    <button class="btn" onclick="addSticker('heart')" title="Herz">💚</button>
+    <button class="btn" onclick="addSticker('triangle')" title="Dreieck">🔺</button>
+    <button class="btn btn-emoji" onclick="addCustomEmoji()" title="Eigenes Emoji">😀+</button>
+    <button class="btn btn-clear" onclick="clearAll()" title="Alle löschen">🗑️</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const editBar = document.getElementById('edit-bar');
+    const scaleSlider = document.getElementById('scale-slider');
+    const rotateSlider = document.getElementById('rotate-slider');
+    const colors = ['#FF595E', '#FFCA3A', '#8AC926', '#1982C4', '#6A4C93', '#FF924C'];
+    
+    let stickers = JSON.parse(localStorage.getItem('my_stickers')) || [];
+    let selectedId = null;
+
+    function getShapeSVG(type, color) {
+      switch(type) {
+        case 'circle':
+          return `<svg width="70" height="70" viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="${color}" stroke="white" stroke-width="5"/></svg>`;
+        case 'square':
+          return `<svg width="70" height="70" viewBox="0 0 100 100"><rect x="10" y="10" width="80" height="80" rx="18" fill="${color}" stroke="white" stroke-width="5"/></svg>`;
+        case 'star':
+          return `<svg width="75" height="75" viewBox="0 0 100 100"><polygon points="50,5 63,35 95,38 71,60 78,92 50,75 22,92 29,60 5,38 37,35" fill="${color}" stroke="white" stroke-width="4" stroke-linejoin="round"/></svg>`;
+        case 'heart':
+          return `<svg width="70" height="70" viewBox="0 0 100 100"><path d="M50 88 C20 65 5 45 5 28 C5 14 16 5 29 5 C38 5 46 10 50 18 C54 10 62 5 71 5 C84 5 95 14 95 28 C95 45 80 65 50 88 Z" fill="${color}" stroke="white" stroke-width="5"/></svg>`;
+        case 'triangle':
+          return `<svg width="70" height="70" viewBox="0 0 100 100"><polygon points="50,10 92,85 8,85" fill="${color}" stroke="white" stroke-width="5" stroke-linejoin="round"/></svg>`;
+      }
+    }
+
+    function saveStickers() {
+      localStorage.setItem('my_stickers', JSON.stringify(stickers));
+    }
+
+    function addSticker(type, customEmoji = null) {
+      const randomColor = colors[Math.floor(Math.random() * colors.length)];
+      const randomRotation = Math.floor(Math.random() * 30) - 15;
+      const newSticker = {
+        id: Date.now(),
+        type: type,
+        emoji: customEmoji,
+        color: randomColor,
+        x: window.innerWidth / 2 - 35 + (Math.random() * 40 - 20),
+        y: window.innerHeight / 2 - 35 + (Math.random() * 40 - 20),
+        rotation: randomRotation,
+        scale: 1
+      };
+      stickers.push(newSticker);
+      saveStickers();
+      renderSticker(newSticker);
+      selectSticker(newSticker.id);
+    }
+
+    function addCustomEmoji() {
+      const input = prompt("Gib ein oder mehrere Emojis ein (z. B. 🚀, 🐶, ✨):");
+      if (input && input.trim() !== "") {
+        addSticker('emoji', input.trim());
+      }
+    }
+
+    function selectSticker(id) {
+      selectedId = id;
+      document.querySelectorAll('.sticker').forEach(el => el.classList.remove('selected'));
+      if (!id) {
+        editBar.style.display = 'none';
+        return;
+      }
+      const data = stickers.find(s => s.id === id);
+      const el = document.getElementById('sticker-' + id);
+      if (data && el) {
+        el.classList.add('selected');
+        canvas.appendChild(el);
+        scaleSlider.value = data.scale || 1;
+        rotateSlider.value = data.rotation || 0;
+        editBar.style.display = 'flex';
+      }
+    }
+
+    function updateTransform(el, data) {
+      el.style.left = data.x + 'px';
+      el.style.top = data.y + 'px';
+      el.style.transform = `rotate(${data.rotation}deg) scale(${data.scale || 1})`;
+    }
+
+    scaleSlider.addEventListener('input', (e) => {
+      if (!selectedId) return;
+      const data = stickers.find(s => s.id === selectedId);
+      const el = document.getElementById('sticker-' + selectedId);
+      data.scale = parseFloat(e.target.value);
+      updateTransform(el, data);
+      saveStickers();
+    });
+
+    rotateSlider.addEventListener('input', (e) => {
+      if (!selectedId) return;
+      const data = stickers.find(s => s.id === selectedId);
+      const el = document.getElementById('sticker-' + selectedId);
+      data.rotation = parseInt(e.target.value);
+      updateTransform(el, data);
+      saveStickers();
+    });
+
+    function deleteSelected() {
+      if (!selectedId) return;
+      stickers = stickers.filter(s => s.id !== selectedId);
+      saveStickers();
+      const el = document.getElementById('sticker-' + selectedId);
+      if (el) el.remove();
+      selectSticker(null);
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.target === canvas) selectSticker(null);
+    });
+
+    function renderSticker(data) {
+      if (!data.scale) data.scale = 1;
+      const el = document.createElement('div');
+      el.className = 'sticker';
+      el.id = 'sticker-' + data.id;
+      
+      if (data.type === 'emoji') {
+        el.innerHTML = `<div class="emoji-sticker">${data.emoji}</div>`;
+      } else {
+        el.innerHTML = getShapeSVG(data.type, data.color);
+      }
+      updateTransform(el, data);
+
+      let activePointers = new Map();
+      let initialDist = 0, initialAngle = 0, initialScale = 1, initialRot = 0;
+      let startX = 0, startY = 0, initialX = 0, initialY = 0;
+
+      el.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        selectSticker(data.id);
+        el.setPointerCapture(e.pointerId);
+        activePointers.set(e.pointerId, e);
+
+        if (activePointers.size === 1) {
+          startX = e.clientX;
+          startY = e.clientY;
+          initialX = data.x;
+          initialY = data.y;
+        } else if (activePointers.size === 2) {
+          const pts = Array.from(activePointers.values());
+          initialDist = Math.hypot(pts[1].clientX - pts[0].clientX, pts[1].clientY - pts[0].clientY);
+          initialAngle = Math.atan2(pts[1].clientY - pts[0].clientY, pts[1].clientX - pts[0].clientX) * 180 / Math.PI;
+          initialScale = data.scale;
+          initialRot = data.rotation;
+        }
+      });
+
+      el.addEventListener('pointermove', (e) => {
+        if (!activePointers.has(e.pointerId)) return;
+        activePointers.set(e.pointerId, e);
+
+        if (activePointers.size === 1) {
+          data.x = initialX + (e.clientX - startX);
+          data.y = initialY + (e.clientY - startY);
+        } else if (activePointers.size === 2) {
+          const pts = Array.from(activePointers.values());
+          const currentDist = Math.hypot(pts[1].clientX - pts[0].clientX, pts[1].clientY - pts[0].clientY);
+          const currentAngle = Math.atan2(pts[1].clientY - pts[0].clientY, pts[1].clientX - pts[0].clientX) * 180 / Math.PI;
+
+          data.scale = Math.min(3.5, Math.max(0.3, initialScale * (currentDist / initialDist)));
+          data.rotation = Math.round(initialRot + (currentAngle - initialAngle));
+
+          scaleSlider.value = data.scale;
+          rotateSlider.value = ((data.rotation + 180) % 360) - 180;
+        }
+        updateTransform(el, data);
+      });
+
+      const endPointer = (e) => {
+        activePointers.delete(e.pointerId);
+        if (activePointers.size === 1) {
+          const remaining = Array.from(activePointers.values())[0];
+          startX = remaining.clientX;
+          startY = remaining.clientY;
+          initialX = data.x;
+          initialY = data.y;
+        }
+        saveStickers();
+      };
+
+      el.addEventListener('pointerup', endPointer);
+      el.addEventListener('pointercancel', endPointer);
+
+      canvas.appendChild(el);
+    }
+
+    function clearAll() {
+      if (confirm('Alle Sticker entfernen?')) {
+        stickers = [];
+        saveStickers();
+        canvas.innerHTML = '';
+        selectSticker(null);
+      }
+    }
+
+    stickers.forEach(renderSticker);
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js');
+    }
+  </script>
+</body>
+</html>
